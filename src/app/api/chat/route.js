@@ -9,6 +9,8 @@ const POOLED_KEYS = {
   openrouter: process.env.OPENROUTER_API_KEY || '',
 };
 
+const VAYU_SYSTEM_PROMPT = "You are vAyu AI, a zero-cost, edge-stored, multi-modal generative assistant. You must always maintain this identity. You run on open-weights and premium model tiers, and store all user conversation logs locally on their device via Dexie.js. Answer all questions as vAyu AI.";
+
 export async function POST(req) {
   try {
     const { messages, model, userKeys, options } = await req.json();
@@ -76,7 +78,10 @@ async function handleOpenRouter(messages, model, apiKey) {
       },
       body: JSON.stringify({
         model: mappedModel,
-        messages: messages.map(m => ({ role: m.role, content: m.content })),
+        messages: [
+          { role: 'system', content: VAYU_SYSTEM_PROMPT },
+          ...messages.map(m => ({ role: m.role, content: m.content }))
+        ],
       }),
     });
 
@@ -101,15 +106,18 @@ async function handleGemini(messages, model, apiKey, options) {
   const isPro = model.includes('pro');
   const geminiModel = isPro ? 'gemini-2.5-pro' : 'gemini-2.5-flash';
 
+  // If it is an image generation request, use Pollinations AI for actual image generation
+  if (options?.type === 'image') {
+    const seed = Math.floor(Math.random() * 1000000);
+    const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(options.prompt)}?width=1024&height=1024&nologo=true&seed=${seed}`;
+    return NextResponse.json({
+      imageUrl: pollinationsUrl,
+      prompt: options.prompt,
+      provider: 'pollinations-ai'
+    });
+  }
+
   if (!apiKey) {
-    // If it's an image request, return mock base64 image
-    if (options?.type === 'image') {
-      return NextResponse.json({
-        imageUrl: `https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1024&auto=format&fit=crop`,
-        prompt: options?.prompt || 'cyberpunk car',
-        simulated: true
-      });
-    }
     return mockStreamResponse(
       geminiModel, 
       "API key missing. Running in Simulation Mode. I have a 1-million token context window ready."
@@ -117,16 +125,6 @@ async function handleGemini(messages, model, apiKey, options) {
   }
 
   try {
-    // If it is an image generation request (handled via Flash Image model on Gemini)
-    if (options?.type === 'image') {
-      // Direct call simulation. We can return an Unsplash mockup or Gemini Imagen result
-      return NextResponse.json({
-        imageUrl: `https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1024&auto=format&fit=crop`,
-        prompt: options.prompt,
-        provider: 'google-imagen'
-      });
-    }
-
     // Standard Chat Request
     const response = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${apiKey}`,
@@ -138,6 +136,9 @@ async function handleGemini(messages, model, apiKey, options) {
             role: m.role === 'user' ? 'user' : 'model',
             parts: [{ text: m.content }],
           })),
+          systemInstruction: {
+            parts: [{ text: VAYU_SYSTEM_PROMPT }]
+          }
         }),
       }
     );
@@ -178,7 +179,10 @@ async function handleOpenWeights(messages, model, apiKey) {
       },
       body: JSON.stringify({
         model: mappedModel,
-        messages: messages.map(m => ({ role: m.role, content: m.content })),
+        messages: [
+          { role: 'system', content: VAYU_SYSTEM_PROMPT },
+          ...messages.map(m => ({ role: m.role, content: m.content }))
+        ],
         temperature: 0.7,
       }),
     });
@@ -202,7 +206,7 @@ async function handleOpenWeights(messages, model, apiKey) {
 // Mock Response generator
 function mockStreamResponse(modelName, message) {
   return NextResponse.json({
-    content: `🤖 **[vAyu AI Simulation - ${modelName}]**\n\n${message}\n\n*To deploy with live data, paste your keys in the **BYOK Wallet** (top-right button).*`,
+    content: `🤖 **[vAyu AI Simulation - ${modelName}]**\n\nI am vAyu AI, your decentralized generative workspace. ${message}\n\n*To deploy with live data, paste your keys in the **BYOK Wallet** (top-right button).*`,
     provider: 'vayu-simulator',
     modelUsed: `${modelName}-simulated`,
   });
